@@ -39,6 +39,8 @@ class MattermostIncidentEscalationTask(BaseTask):
     app_names = {"Mattermost", "Calendar", "Mail"}
 
     def initialize_task_hook(self, controller: AndroidController) -> bool:
+        # recompute: __init__ ran when the env server started, possibly days ago
+        self._tomorrow = (datetime.now().date() + timedelta(days=1)).strftime("%Y-%m-%d")
         mattermost.start_mattermost_backend()
         time.sleep(5)
 
