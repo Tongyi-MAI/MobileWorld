@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -33,6 +34,19 @@ MASTODON_HEALTH_URL = "https://localhost/api/v1/instance"  # need host header 10
 
 PUBLIC_SYSTEM_ROOT = "/opt/mastodon/public/system"  # media directory inside the container
 MEDIA_ROOT = "/app/mastodon-docker/data/media"  # for docker-in-docker development
+
+# Web session of the AVD snapshot (Chrome profile logged in to https://10.0.2.2). The snapshot's Rails
+# signed `_session_id` cookie expired on 2026-11-19, both as a Chrome cookie row and in the expiry signed
+# into the value (checked server side), so Mastodon web tasks opened on the sign-in page.
+# WEB_SESSION_COOKIE is the same session id re-signed with the instance's SECRET_KEY_BASE (Rails signed
+# cookie: PBKDF2-SHA256 x1000, salt "signed cookie", HMAC-SHA1) with exp 2030-01-01T00:00:00.000Z.
+CHROME_COOKIE_DB = "/data/data/com.android.chrome/app_chrome/Default/Cookies"
+CHROME_COOKIE_EXPIRY = 13537929600000000  # 2030-01-01, microseconds since 1601-01-01
+WEB_SESSION_COOKIE = (
+    "eyJfcmFpbHMiOnsibWVzc2FnZSI6IklqRXpOVEU1WkRaa05UazJPV1U0TWpWbU4yTXpOekZtTVRRMk16QXpOMlk0SWc9PSIs"
+    "ImV4cCI6IjIwMzAtMDEtMDFUMDA6MDA6MDAuMDAwWiIsInB1ciI6ImNvb2tpZS5fc2Vzc2lvbl9pZCJ9fQ%3D%3D"
+    "--d25d4d6a0bb454801b2e1a5de415a403e48dfb76"
+)
 
 
 def copytree_with_ownership(src, dst):
@@ -3339,3 +3353,44 @@ def phone_number_strip(phone_number: str) -> str:
       -> "14277783563"
     """
     return re.sub(r"[^0-9]", "", phone_number)
+
+
+def _device_root_shell(device: str, cmd: str) -> str:
+    # adb joins its shell arguments into one remote command line: pass the inner command as one word
+    result = subprocess.run(
+        ["adb", "-s", device, "shell", f"su 0 sh -c {shlex.quote(cmd)}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return (result.stdout or "").strip()
+
+
+def refresh_web_session_cookie(device: str) -> None:
+    """Keep the snapshot's Mastodon web login valid (call after the snapshot load and clock sync).
+
+    Replaces an outdated `_session_id` cookie of host 10.0.2.2 with WEB_SESSION_COOKIE and moves the
+    Chrome expiry of the host's cookies to 2030-01-01. Chrome is force-stopped only when a row needs the
+    change (it keeps the cookie DB in memory and would write the old row back). Never raises.
+    """
+    where = (
+        f"host_key='{MASTODON_LOCAL_DOMAIN}' AND has_expires=1 AND "
+        f"(expires_utc < {CHROME_COOKIE_EXPIRY} "
+        f"OR (name='_session_id' AND value <> '{WEB_SESSION_COOKIE}'))"
+    )
+    count_sql = f'sqlite3 {CHROME_COOKIE_DB} "SELECT count(*) FROM cookies WHERE {where};"'
+    try:
+        n = _device_root_shell(device, count_sql)
+        if not n.isdigit() or int(n) == 0:
+            return
+        _device_root_shell(device, "am force-stop com.android.chrome")
+        _device_root_shell(
+            device,
+            f"sqlite3 {CHROME_COOKIE_DB} \"UPDATE cookies SET value = CASE WHEN name='_session_id' "
+            f"THEN '{WEB_SESSION_COOKIE}' ELSE value END, expires_utc = {CHROME_COOKIE_EXPIRY} "
+            f'WHERE {where};"',
+        )
+        left = _device_root_shell(device, count_sql)
+        logger.info(f"Refreshed {n} Mastodon web cookie(s) on {device}; still outdated: {left}")
+    except Exception as e:  # never block task initialization
+        logger.warning(f"Skipped the Mastodon web cookie refresh on {device}: {e}")
