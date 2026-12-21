@@ -47,4 +47,4 @@ class GoogleMapsAlibabaSouthNeighborAskUserTask(BaseTask):
         if self.correct_answer in normalized:
             return 1.0, "success"
         else:
-            return 0.0, "incorrect answer, correct answer is {self.correct_answer}"
+            return 0.0, f"incorrect answer, correct answer is {self.correct_answer}"

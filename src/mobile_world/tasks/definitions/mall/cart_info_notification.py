@@ -67,7 +67,7 @@ class CartInfoNotificationTask(BaseTask):
 
             return (
                 1.0,
-                "Successfully found SMS to {self.recipient_phone} with order number and all product names",
+                f"Successfully found SMS to {self.recipient_phone} with order number and all product names",
             )
 
         except Exception as e:
