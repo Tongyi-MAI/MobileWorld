@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -33,6 +34,19 @@ MASTODON_HEALTH_URL = "https://localhost/api/v1/instance"  # need host header 10
 
 PUBLIC_SYSTEM_ROOT = "/opt/mastodon/public/system"  # media directory inside the container
 MEDIA_ROOT = "/app/mastodon-docker/data/media"  # for docker-in-docker development
+
+# Chrome web session cookie for the @owner account (user_id=1, session_activations id=59,
+# session_id=07061766b7b60b320286802661bce368) signed with the instance's SECRET_KEY_BASE
+# (Rails signed cookie: PBKDF2-SHA256 x1000, salt "signed cookie", HMAC-SHA1, exp 2030-01-01).
+# The AVD snapshot logged into @test in Chrome after @owner, overwriting the web session without
+# storing @owner's password in Chrome Login Data or the task goal.
+CHROME_COOKIE_DB = "/data/data/com.android.chrome/app_chrome/Default/Cookies"
+CHROME_COOKIE_EXPIRY = 13537929600000000  # 2030-01-01, microseconds since 1601-01-01
+OWNER_WEB_SESSION_COOKIE = (
+    "eyJfcmFpbHMiOnsibWVzc2FnZSI6IklqQTNNRFl4TnpZMllqZGlOakJpTXpJd01qZzJPREF5TmpZeFltTmxNelk0SWc9PSIs"
+    "ImV4cCI6IjIwMzAtMDEtMDFUMDA6MDA6MDAuMDAwWiIsInB1ciI6ImNvb2tpZS5fc2Vzc2lvbl9pZCJ9fQ%3D%3D"
+    "--c693fdbd87f9994f2d670cb4a092f33305fbd946"
+)
 
 
 def copytree_with_ownership(src, dst):
@@ -3339,3 +3353,37 @@ def phone_number_strip(phone_number: str) -> str:
       -> "14277783563"
     """
     return re.sub(r"[^0-9]", "", phone_number)
+
+
+def set_owner_web_session_cookie(device: str) -> None:
+    """Switch Chrome's Mastodon web session on ``device`` to the ``@owner`` account.
+
+    Used by admin-backend tasks (``MastodonGetServerInfoTask`` and
+    ``MastodonServerInfoReportTask``) whose goals require accessing the Mastodon
+    web admin dashboard without providing ``@owner``'s web password. Force-stops
+    Chrome first so it does not overwrite the SQLite cookie DB from memory, clears
+    any stale ``_mastodon_session`` row, and installs ``OWNER_WEB_SESSION_COOKIE``.
+    Never raises.
+    """
+    sql = (
+        f"DELETE FROM cookies WHERE host_key='{MASTODON_LOCAL_DOMAIN}' AND name='_mastodon_session'; "
+        f"UPDATE cookies SET value='{OWNER_WEB_SESSION_COOKIE}', expires_utc={CHROME_COOKIE_EXPIRY}, "
+        f"has_expires=1 WHERE host_key='{MASTODON_LOCAL_DOMAIN}' AND name='_session_id';"
+    )
+    inner = f"am force-stop com.android.chrome && sqlite3 {CHROME_COOKIE_DB} {shlex.quote(sql)}"
+    try:
+        res = subprocess.run(
+            ["adb", "-s", device, "shell", f"su 0 sh -c {shlex.quote(inner)}"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode != 0:
+            logger.warning(
+                f"Failed to set Mastodon @owner web session cookie on {device}: "
+                f"{(res.stderr or res.stdout).strip()}"
+            )
+        else:
+            logger.info(f"Switched Mastodon Chrome web session to @owner on {device}")
+    except Exception as e:
+        logger.warning(f"Skipped Mastodon @owner web session switch on {device}: {e}")
