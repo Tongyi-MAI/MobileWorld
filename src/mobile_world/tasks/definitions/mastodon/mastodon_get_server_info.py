@@ -23,6 +23,7 @@ class MastodonGetServerInfoTask(BaseTask):
     def initialize_task_hook(self, controller: AndroidController) -> bool:
         try:
             mastodon.start_mastodon_backend()
+            mastodon.set_owner_web_session_cookie(controller.device)
             return True
         except Exception as e:
             logger.error(f"Failed to start Mastodon backend: {e}")
