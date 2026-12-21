@@ -1,5 +1,7 @@
 import datetime
 import re
+import shlex
+import subprocess
 
 from loguru import logger
 
@@ -793,13 +795,53 @@ def check_contact_via_adb(
         return False
 
 
+def ensure_photopicker_synthetic_dir(device: str) -> None:
+    """Pre-create Android 14 MediaProvider's synthetic PhotoPicker directory.
+
+    On a fresh ``init_state`` AVD snapshot,
+    ``/data/media/0/.transforms/synthetic/picker`` does not exist yet. When an
+    app (such as Mattermost's ``react-native-image-picker``) opens its first
+    PhotoPicker URI concurrently across threads, Android 14 ``MediaProvider``
+    races on ``File.mkdirs()`` in ``handlePickerFileLookup`` and throws
+    ``IllegalStateException: Failed to prepare synthetic picker path``, causing
+    ``open failed: EFAULT (Bad address)`` and a 0-byte uploaded file.
+
+    Pre-creating the directory with the exact ownership and mode of
+    ``/data/media/0/.transforms/synthetic`` eliminates the race. Never raises.
+    """
+    inner = (
+        "base=/data/media/0/.transforms/synthetic; "
+        'target="$base/picker/0/com.android.providers.media.photopicker/media"; '
+        '[ -d "$base" ] || exit 0; '
+        '[ -d "$target" ] && exit 0; '
+        'owner=$(stat -c %u:%g "$base") || exit 1; '
+        'mkdir -p "$target" && '
+        'chown -R "$owner" "$base/picker" && '
+        'chmod -R 2770 "$base/picker"'
+    )
+    try:
+        result = subprocess.run(
+            ["adb", "-s", device, "shell", f"su 0 sh -c {shlex.quote(inner)}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            logger.warning(
+                f"Could not prepare PhotoPicker synthetic dir on {device}: "
+                f"{(result.stderr or result.stdout).strip()}"
+            )
+    except Exception as e:  # never block task initialization
+        logger.warning(f"Skipped PhotoPicker synthetic dir setup on {device}: {e}")
+
+
 def get_device_datetime() -> datetime.datetime:
     """Get current date and time from Android device in UTC."""
-    result = execute_adb("shell date +%Y-%m-%d\\ %H:%M:%S")
+    result = execute_adb("shell date -u +%Y-%m-%dT%H:%M:%S")
     if result.success:
         try:
             dt_str = result.output.strip()
-            dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d")
+            dt = datetime.datetime.strptime(dt_str, "%Y-%m-%dT%H:%M:%S")
             return dt.replace(tzinfo=datetime.UTC)
         except (ValueError, TypeError):
             pass

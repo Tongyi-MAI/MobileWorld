@@ -15,6 +15,7 @@ from mobile_world.runtime.app_helpers.mall import (
     clear_config,
 )
 from mobile_world.runtime.app_helpers.system import (
+    ensure_photopicker_synthetic_dir,
     time_sync_to_now,
 )
 from mobile_world.runtime.controller import AndroidController
@@ -127,6 +128,7 @@ class BaseTask(abc.ABC):
             controller.app_switch()
             controller.home()
             time.sleep(2)
+            ensure_photopicker_synthetic_dir(controller.device)
 
         # some apps require time sync, e.g. Chrome, Maps, MCP-Amap
         if any(app in self.apps_require_time_sync for app in self.app_names):
