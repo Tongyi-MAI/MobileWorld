@@ -551,8 +551,9 @@
 
                 const total = allTaskNames.length;
                 const agree = pp + ff;
-                document.getElementById('arena-matrix-summary').textContent =
-                    `${total} shared tasks · ${agree} agree (${(agree / total * 100).toFixed(0)}%) · ${pf + fp} disagree (${((pf + fp) / total * 100).toFixed(0)}%)`;
+                document.getElementById('arena-matrix-summary').textContent = total === 0
+                    ? 'No shared tasks to compare.'
+                    : `${total} shared tasks · ${agree} agree (${(agree / total * 100).toFixed(0)}%) · ${pf + fp} disagree (${((pf + fp) / total * 100).toFixed(0)}%)`;
             }
 
             // ── Matrix cell clicks ──
