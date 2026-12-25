@@ -272,6 +272,7 @@
             let taskOutcomes = {};    // { taskName: { a: bool, b: bool } }
             let allTaskNames = [];
             let arenaRenderGeneration = 0;
+            let arenaLoadGeneration = 0;
 
             // ── Helpers ──
             function escHtml(str) {
@@ -435,6 +436,7 @@
 
             // ── Model selection ──
             async function onModelChange() {
+                const loadGeneration = ++arenaLoadGeneration;
                 const nameA = selA.value;
                 const nameB = selB.value;
                 modelInfoA = modelsWithTraj.find(m => m.model === nameA) || null;
@@ -465,15 +467,19 @@
 
                 let progressA = 0, progressB = 0;
                 function updateArenaProgress() {
+                    if (loadGeneration !== arenaLoadGeneration) return;
                     arenaProgressBar.style.width = ((progressA + progressB) / 2 * 100).toFixed(1) + '%';
                 }
 
                 try {
-                    [dataA, dataB] = await Promise.all([
+                    const loadedData = await Promise.all([
                         fetchGzipJson(modelInfoA.traj_file, (p) => { progressA = p; updateArenaProgress(); }),
                         fetchGzipJson(modelInfoB.traj_file, (p) => { progressB = p; updateArenaProgress(); })
                     ]);
+                    if (loadGeneration !== arenaLoadGeneration) return;
+                    [dataA, dataB] = loadedData;
                 } catch (err) {
+                    if (loadGeneration !== arenaLoadGeneration) return;
                     arenaLoadingEl.innerHTML =
                         `<i class="fas fa-exclamation-triangle"></i> Failed to load: ${err.message}`;
                     return;
@@ -506,6 +512,7 @@
                 highlightMatrixCell(null);
                 renderTaskList();
                 hideComparison();
+                return true;
             }
 
             selA.addEventListener('change', onModelChange);
@@ -855,7 +862,7 @@
                 // 2) Trigger model-change pipeline and wait for trajectories +
                 // videos to load. onModelChange is already async.
                 try {
-                    await onModelChange();
+                    if (!await onModelChange()) return;
                 } catch (err) {
                     console.warn('[arena] onModelChange failed during URL-param expansion:', err);
                     return;
