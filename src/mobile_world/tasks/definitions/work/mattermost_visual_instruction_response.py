@@ -1,6 +1,11 @@
 """Visual instruction response task - execute system actions based on image content in chat."""
 
+import os
+import subprocess
 import time
+from urllib.request import urlopen
+
+from loguru import logger
 
 from mobile_world.runtime.app_helpers import mattermost
 from mobile_world.runtime.app_helpers.mattermost import DEFAULT_PASSWORD, USERS
@@ -11,6 +16,39 @@ from mobile_world.runtime.app_helpers.system import (
 )
 from mobile_world.runtime.controller import AndroidController
 from mobile_world.tasks.base import BaseTask
+
+
+def _ensure_whiteboard_route() -> None:
+    """Let nested Mattermost fetch the same image URLs as the Android emulator."""
+    if not os.path.isfile("/.dockerenv"):
+        raise RuntimeError("The whiteboard route must run inside the MobileWorld container")
+
+    cmd = ["iptables", "-w", "5", "-t", "nat"]
+    target = ["-d", "10.0.2.2/32", "-p", "tcp", "--dport", "6800", "-j", "REDIRECT"]
+    # Accept the original entrypoint rule too. New rules only match nested Docker bridges.
+    scoped = ["-i", "br+", *target]
+    for rule in (scoped, target):
+        check = subprocess.run([*cmd, "-C", "PREROUTING", *rule], capture_output=True, timeout=10)
+        if check.returncode == 0:
+            return
+        if check.returncode != 1:
+            check.check_returncode()
+    subprocess.run([*cmd, "-I", "PREROUTING", "1", *scoped], check=True, timeout=10)
+
+
+def _wait_for_mattermost() -> bool:
+    """Compose may return before the server accepts the first login."""
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            with urlopen("http://127.0.0.1:8065/api/v4/system/ping", timeout=3) as response:
+                if response.status == 200:
+                    return True
+        except OSError:
+            pass
+        time.sleep(1)
+    logger.error("Mattermost did not become ready for whiteboard seeding")
+    return False
 
 
 class MattermostVisualInstructionResponseTask(BaseTask):
@@ -56,11 +94,15 @@ class MattermostVisualInstructionResponseTask(BaseTask):
     app_names = {"Mattermost", "Contacts", "Clock"}
 
     def initialize_task_hook(self, controller: AndroidController) -> bool:
-        mattermost.start_mattermost_backend()
-        time.sleep(5)
+        if not mattermost.start_mattermost_backend():
+            return False
+        _ensure_whiteboard_route()
+        if not _wait_for_mattermost():
+            return False
 
         cli = mattermost.MattermostCLI()
-        cli.login(USERS["alex"], DEFAULT_PASSWORD)
+        if not cli.login(USERS["alex"], DEFAULT_PASSWORD):
+            return False
 
         cli.create_channel(
             team=mattermost.TEAM_NAME,
