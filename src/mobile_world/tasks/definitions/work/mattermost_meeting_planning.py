@@ -82,6 +82,8 @@ class MattermostMeetingPlanningTask(BaseTask):
     app_names = {"Mattermost", "Calendar", "MCP-Amap", "Maps"}
 
     def initialize_task_hook(self, controller: AndroidController) -> bool:
+        # recompute: __init__ ran when the env server started, possibly days ago
+        self._dates = _compute_meeting_dates()
         # Start mattermost backend
         mattermost.start_mattermost_backend()
         time.sleep(5)

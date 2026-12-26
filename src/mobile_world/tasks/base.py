@@ -135,6 +135,8 @@ class BaseTask(abc.ABC):
                 logger.error(f"Failed to sync time for {self.name}")
                 return False
 
+        mastodon.refresh_web_session_cookie(controller.device)
+
         ### app specific initialization, run before initialize_task_hook ###
         ### in case some tasks forget to implement proper tear_down() ###
         mattermost.stop_mattermost_backend()

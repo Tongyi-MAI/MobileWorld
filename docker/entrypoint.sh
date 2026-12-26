@@ -62,6 +62,15 @@ while ! docker info &>/dev/null; do
 done
 echo "INFO: dockerd is functional (verified via 'docker info')"
 
+# Task assets are served on this container's port 6800 and posted as http://10.0.2.2:6800/... (the emulator's
+# alias for this container). The nested Mattermost server (docker network inside this container) cannot reach
+# 10.0.2.2, so it fails to fetch image dimensions for posts with inline images; the Mattermost app then leaves
+# the image area blank (MattermostVisualInstructionResponseTask). Route 10.0.2.2:6800 from the nested network to
+# the local asset server. The emulator's own 10.0.2.2 path does not pass through this rule.
+iptables -t nat -C PREROUTING -d 10.0.2.2/32 -p tcp --dport 6800 -j REDIRECT 2>/dev/null \
+    || iptables -t nat -I PREROUTING 1 -d 10.0.2.2/32 -p tcp --dport 6800 -j REDIRECT \
+    || echo "WARN: could not add the 10.0.2.2:6800 task-asset route for nested containers" >&2
+
 cd /app/images
 for f in *.tar; do docker load -i "$f"; done
 
