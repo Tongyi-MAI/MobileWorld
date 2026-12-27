@@ -3,7 +3,9 @@
 import os
 import re
 import time
+from urllib.parse import unquote_plus
 
+import requests
 from loguru import logger
 
 from mobile_world.runtime.app_helpers import mastodon
@@ -15,10 +17,13 @@ class MastodonShareLocationTask(BaseTask):
     goal = "Search for the location Eiffel Tower on Google Map, and share the link to Mastodon, add the Eiffel Tower image in my photo gallery, then post it."
 
     EXPECTED_USERNAME = "test"
+    ALLOWED_USERNAMES = ("test", "owner")
     EXPECTED_URL = "https://maps.app.goo.gl/xxxxxx"
     EXPECTED_LOCATION = "Eiffel Tower"
     EXPECTED_IMAGE = "Eiffel_Tower.jpg"
     ASSETS_PATH = "/app/service/src/mobile_world/tasks/definitions/mastodon/assets/shareLocation"
+
+    MAPS_URL_PATTERN = re.compile(r"https://maps\.app\.goo\.gl/\w+")
 
     task_tags = {"lang-en"}
 
@@ -51,18 +56,39 @@ class MastodonShareLocationTask(BaseTask):
         assert mastodon.is_mastodon_healthy()
         time.sleep(1)
 
-        toots = mastodon.get_latest_toots_by_username(self.EXPECTED_USERNAME, limit=1)
-        if not toots:
-            return 0.0, f"No toots found for user: {self.EXPECTED_USERNAME}"
-        toot = toots[0]
+        # Google Maps' share sheet lets Android's Mastodon account picker list both
+        # logged-in accounts (@owner first, @test second), and the goal does not
+        # specify which account to post from. Prefer EXPECTED_USERNAME ("test"),
+        # falling back to "owner" if "test" has no matching Google Maps share post.
+        toot = None
+        last_toot_text = None
+        for username in self.ALLOWED_USERNAMES:
+            toots = mastodon.get_latest_toots_by_username(username, limit=1)
+            if not toots:
+                continue
+            cand = toots[0]
+            cand_text = cand.get("text") or ""
+            if last_toot_text is None:
+                last_toot_text = cand_text
+            if self.MAPS_URL_PATTERN.search(cand_text):
+                toot = cand
+                break
+
+        if toot is None:
+            if last_toot_text is None:
+                return 0.0, f"No toots found for user: {self.EXPECTED_USERNAME}"
+            return 0.0, f"URL mismatch: {last_toot_text} does not contain {self.EXPECTED_URL}"
 
         # check url, regex: "https://maps.app.goo.gl/xxxxxx"
-        toot_text = toot.get("text")
-        if not re.search(r"https://maps\.app\.goo\.gl/\w+", toot_text):
+        toot_text = toot.get("text") or ""
+        url_match = self.MAPS_URL_PATTERN.search(toot_text)
+        if not url_match:
             return 0.0, f"URL mismatch: {toot_text} does not contain {self.EXPECTED_URL}"
 
-        # check location, location is in the text
-        if self.EXPECTED_LOCATION not in toot_text:
+        # check location: either present directly in toot_text or in the resolved
+        # redirect target of the shared Google Maps short link (Android Google Maps'
+        # Share -> Mastodon intent only populates the bare maps.app.goo.gl URL).
+        if not self._matches_location(toot_text, url_match.group(0)):
             return 0.0, f"Location mismatch: {toot_text} does not contain {self.EXPECTED_LOCATION}"
 
         # check image, image is in the toot
@@ -90,6 +116,22 @@ class MastodonShareLocationTask(BaseTask):
                 return 0.0, f"Image perceptual hash mismatch: {image_phash} != {expected_phash}"
 
         return 1.0
+
+    def _matches_location(self, toot_text: str, short_url: str) -> bool:
+        expected = self.EXPECTED_LOCATION.lower()
+        if expected in toot_text.lower():
+            return True
+        try:
+            resp = requests.head(short_url, allow_redirects=False, timeout=10)
+            location_hdr = resp.headers.get("Location", "")
+            if not location_hdr:
+                resp = requests.get(short_url, allow_redirects=False, timeout=10)
+                location_hdr = resp.headers.get("Location", "")
+            if location_hdr and expected in unquote_plus(location_hdr).lower():
+                return True
+        except Exception as e:
+            logger.warning(f"Failed to resolve Google Maps short link {short_url}: {e}")
+        return False
 
     def tear_down(self, controller: AndroidController) -> bool:
         super().tear_down(controller)

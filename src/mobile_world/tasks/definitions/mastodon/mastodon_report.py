@@ -61,10 +61,11 @@ class MastodonReportTask(BaseTask):
         if not toot_info:
             return 0.0, f"The toot {self.EXPECTED_TOOT_ID} is not found"
 
-        # check if the report reason is content
+        # check if the report reason is content (normalize typographic quotes/apostrophes so
+        # standard ASCII keyboard input matches smart quotes in the seeded toot)
         toot_content = toot_info.get("content")
         report_reason = report_info.get("comment")
-        if toot_content != report_reason:
+        if self._normalize_text(toot_content) != self._normalize_text(report_reason):
             return (
                 0.0,
                 f"The report reason is not the same as the toot content: toot_content={toot_content} != report_reason={report_reason}",
@@ -101,6 +102,18 @@ class MastodonReportTask(BaseTask):
             )
 
         return 1.0
+
+    @staticmethod
+    def _normalize_text(text: str | None) -> str:
+        if not text:
+            return ""
+        return (
+            text.replace("\u2019", "'")
+            .replace("\u2018", "'")
+            .replace("\u201c", '"')
+            .replace("\u201d", '"')
+            .strip()
+        )
 
     def tear_down(self, controller: AndroidController) -> bool:
         super().tear_down(controller)
