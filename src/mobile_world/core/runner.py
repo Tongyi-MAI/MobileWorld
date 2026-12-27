@@ -1,8 +1,11 @@
+import hashlib
+import json
 import os
 import random
 import threading
 import time
 from queue import Queue
+from typing import Any
 
 from dotenv import load_dotenv
 from joblib import Parallel, delayed
@@ -18,10 +21,39 @@ from mobile_world.runtime.client import (
 from mobile_world.runtime.utils.docker import (
     discover_backends,
 )
-from mobile_world.runtime.utils.models import ANSWER, ENV_FAIL, FINISHED, UNKNOWN
+from mobile_world.runtime.utils.models import ANSWER, ENV_FAIL, FINISHED, UNKNOWN, WAIT
 from mobile_world.runtime.utils.trajectory_logger import TrajLogger
 
 load_dotenv()
+
+
+def _fingerprint_screenshot(screenshot: Any) -> str | None:
+    """Compute a deterministic content hash for a screenshot observation."""
+    if screenshot is None:
+        return None
+    if isinstance(screenshot, (bytes, bytearray, memoryview)):
+        return hashlib.sha256(screenshot).hexdigest()
+    if isinstance(screenshot, str):
+        return hashlib.sha256(screenshot.encode("utf-8")).hexdigest()
+    if hasattr(screenshot, "tobytes"):
+        h = hashlib.sha256()
+        if hasattr(screenshot, "mode"):
+            h.update(str(screenshot.mode).encode("utf-8"))
+        if hasattr(screenshot, "size"):
+            h.update(str(screenshot.size).encode("utf-8"))
+        if hasattr(screenshot, "shape"):
+            h.update(str(screenshot.shape).encode("utf-8"))
+        if hasattr(screenshot, "dtype"):
+            h.update(str(screenshot.dtype).encode("utf-8"))
+        h.update(screenshot.tobytes())
+        return h.hexdigest()
+    return None
+
+
+def _fingerprint_action(action: Any) -> str:
+    """Serialize an action deterministically for stuck-loop comparison."""
+    payload = action.model_dump(exclude_none=True) if hasattr(action, "model_dump") else action
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def _execute_single_task(
@@ -31,6 +63,7 @@ def _execute_single_task(
     max_step: int,
     traj_logger: TrajLogger,
     enable_mcp: bool = False,
+    max_repeat_steps: int = 0,
 ) -> tuple[int, float]:
     """Execute a single task and return the number of steps and score.
 
@@ -54,11 +87,14 @@ def _execute_single_task(
     step = 0
     obs = env.initialize_task(task_name=task_name)
     agent.initialize(task_goal)
+    repeat_count = 0
+    last_stuck_action_fp: str | None = None
 
     while True:
         step += 1
 
         logger.debug(f"Screenshot captured in step {step}")
+        before_screen_fp = _fingerprint_screenshot(obs.screenshot) if max_repeat_steps > 0 else None
 
         prediction, action = agent.predict(
             {
@@ -96,6 +132,32 @@ def _execute_single_task(
         if terminate:
             break
 
+        if max_repeat_steps > 0:
+            after_screen_fp = _fingerprint_screenshot(obs.screenshot)
+            if (
+                action.action_type != WAIT
+                and before_screen_fp is not None
+                and after_screen_fp == before_screen_fp
+            ):
+                action_fp = _fingerprint_action(action)
+                if action_fp == last_stuck_action_fp:
+                    repeat_count += 1
+                else:
+                    last_stuck_action_fp = action_fp
+                    repeat_count = 1
+                if repeat_count >= max_repeat_steps:
+                    logger.warning(
+                        "Stuck loop detected at step {}: action {} repeated {} consecutive times "
+                        "with unchanged screenshot; terminating early.",
+                        step,
+                        action_fp,
+                        repeat_count,
+                    )
+                    break
+            else:
+                repeat_count = 0
+                last_stuck_action_fp = None
+
         if step >= max_step:
             logger.debug("task steps reach max step, terminate")
             break
@@ -122,6 +184,7 @@ def _process_task_on_env(
     max_step: int,
     retry_on_device_unhealthy: int = 2,
     enable_mcp: bool = False,
+    max_repeat_steps: int = 0,
     **kwargs,
 ) -> dict:
     """Process a single task on a specific environment.
@@ -183,6 +246,7 @@ def _process_task_on_env(
                         max_step,
                         traj_logger=traj_logger,
                         enable_mcp=enable_mcp,
+                        max_repeat_steps=max_repeat_steps,
                     )
                     break
                 except Exception as e:
@@ -251,6 +315,7 @@ def run_agent_with_evaluation(
     max_concurrency: int | None = None,
     shuffle_tasks: bool = False,
     auto_retry: int = 10,
+    max_repeat_steps: int = 0,
     **kwargs,
 ) -> list[dict]:
     """Run the agent and return the evaluation results.
@@ -339,6 +404,7 @@ def run_agent_with_evaluation(
                     log_file_root=log_file_root,
                     max_step=max_step,
                     enable_mcp=enable_mcp,
+                    max_repeat_steps=max_repeat_steps,
                     **kwargs,
                 )
                 for task_name in pending_tasks
