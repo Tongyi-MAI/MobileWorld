@@ -290,6 +290,14 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
         default=1000,
         help="Scale factor for coordinate conversion (default: 1000)",
     )
+    parser.add_argument(
+        "--max-repeat-steps",
+        "--max_repeat_steps",
+        dest="max_repeat_steps",
+        type=int,
+        default=0,
+        help="Early-stop a task after N consecutive identical actions with unchanged screenshots (0 disables, default: 0)",
+    )
 
 
 def configure_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -388,6 +396,7 @@ async def _execute_pass_k(
             shuffle_tasks=args.shuffle_tasks,
             scale_factor=getattr(args, "scale_factor", 1000),
             auto_retry=args.auto_retry,
+            max_repeat_steps=getattr(args, "max_repeat_steps", 0),
         )
 
         logger.info("=== Completed pass@{} run {}/{} ===", pass_k, i, pass_k)
@@ -463,6 +472,7 @@ async def execute(args: argparse.Namespace) -> None:
         shuffle_tasks=args.shuffle_tasks,
         scale_factor=getattr(args, "scale_factor", 1000),
         auto_retry=args.auto_retry,
+        max_repeat_steps=getattr(args, "max_repeat_steps", 0),
     )
     if run_all_tasks and task_results:
         total_duration = time.time() - start_time
