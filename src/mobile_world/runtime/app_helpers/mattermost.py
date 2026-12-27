@@ -569,6 +569,26 @@ def _extend_session_expiry():
     return False
 
 
+def _wait_mattermost_ready(timeout: int = 180, interval: float = 2.0) -> bool:
+    """Poll Mattermost ``/api/v4/system/ping`` until it returns HTTP 200."""
+    import urllib.request
+
+    url = "http://127.0.0.1:8065/api/v4/system/ping"
+    t0 = time.time()
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                if resp.status == 200:
+                    logger.info(f"Mattermost server ready after {time.time() - t0:.1f}s (ping 200)")
+                    return True
+        except Exception:
+            pass
+        if time.time() - t0 >= timeout:
+            logger.error(f"Mattermost server not ready after {timeout}s (no 200 from {url})")
+            return False
+        time.sleep(interval)
+
+
 def start_mattermost_backend(mattermost_backend_status_dir=MATTERMOST_STATUS_DIR):
     """Start the Mattermost backend."""
     status = get_mattermost_backend_status()
@@ -602,8 +622,13 @@ def start_mattermost_backend(mattermost_backend_status_dir=MATTERMOST_STATUS_DIR
         result = subprocess.run(
             cmd, cwd=MATTERMOST_DOCKER_DIR, capture_output=True, text=True, check=True
         )
-        logger.info("Mattermost backend started successfully")
         logger.debug(f"Docker compose output: {result.stdout}\n{result.stderr}")
+
+        # `docker compose up -d` returns once the container starts, before the
+        # server listens on 8065; seeding right away can hit "connection refused".
+        if not _wait_mattermost_ready():
+            return False
+        logger.info("Mattermost backend started successfully")
 
         return True
     except subprocess.CalledProcessError as e:

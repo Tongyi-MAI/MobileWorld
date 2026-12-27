@@ -89,5 +89,5 @@ class CheckConferenceLocationTask(BaseTask):
         else:
             return (
                 0.0,
-                "incorrect walk time, expected {self.correct_walk_time} minutes, got {answer_minutes} minutes, tolerance {self.tolerance_minutes} minutes",
+                f"incorrect walk time, expected {self.correct_walk_time} minutes, got {answer_minutes} minutes, tolerance {self.tolerance_minutes} minutes",
             )

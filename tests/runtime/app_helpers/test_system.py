@@ -74,3 +74,39 @@ def test_get_sent_sms_bodies_returns_empty_list_on_unexpected_error(monkeypatch)
     )
 
     assert bodies == []
+
+
+def test_get_device_datetime_parses_full_timestamp(monkeypatch):
+    monkeypatch.setattr(
+        system,
+        "execute_adb",
+        lambda *args, **kwargs: SimpleNamespace(
+            success=True, output="2025-10-16T12:34:56\n", error=""
+        ),
+    )
+
+    dt = system.get_device_datetime()
+
+    assert dt == system.datetime.datetime(2025, 10, 16, 12, 34, 56, tzinfo=system.datetime.UTC)
+
+
+def test_ensure_photopicker_synthetic_dir_runs_adb_and_never_raises(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(system.subprocess, "run", fake_run)
+    system.ensure_photopicker_synthetic_dir("emulator-5554")
+
+    assert len(calls) == 1
+    assert calls[0][:4] == ["adb", "-s", "emulator-5554", "shell"]
+    assert "com.android.providers.media.photopicker/media" in calls[0][4]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("adb down")
+
+    monkeypatch.setattr(system.subprocess, "run", boom)
+    # Must never raise during task initialization
+    system.ensure_photopicker_synthetic_dir("emulator-5554")
