@@ -394,6 +394,40 @@ def get_task_info(log_root: str, task_name: str) -> dict | None:
     }
 
 
+def _category_flags(task_tags) -> tuple[bool, bool, bool]:
+    """Return (is_standard, has_mcp, has_user_interaction) for a task's tags."""
+    has_mcp = "agent-mcp" in task_tags
+    has_user_interaction = "agent-user-interaction" in task_tags
+    return not has_mcp and not has_user_interaction, has_mcp, has_user_interaction
+
+
+def _task_group(task_tags) -> str:
+    """Disjoint suite group of a task: tasks tagged both MCP and user-interaction are MCP."""
+    is_standard, has_mcp, _ = _category_flags(task_tags)
+    return "standard" if is_standard else "mcp" if has_mcp else "user_interaction"
+
+
+def _assigned_task_counts(seen_groups: set[str]) -> dict[str, int] | None:
+    """Count the suite tasks assigned to a run, per category and overall.
+
+    A group of the suite counts as assigned when the run has at least one task folder in
+    it, so a run without the MCP tasks is not divided by tasks it never ran. Returns None
+    when the task registry is unavailable.
+    """
+    tasks = getattr(get_registry(), "tasks", None)
+    if not tasks:
+        return None
+    counts = {"standard": 0, "mcp": 0, "user_interaction": 0, "total": 0}
+    for task in tasks.values():
+        tags = getattr(task, "task_tags", ())
+        if _task_group(tags) not in seen_groups:
+            continue
+        counts["total"] += 1
+        for name, flag in zip(("standard", "mcp", "user_interaction"), _category_flags(tags)):
+            counts[name] += flag
+    return counts
+
+
 def calculate_task_stats(log_root: str) -> dict:
     """Calculate statistics for all tasks in the log root.
 
@@ -431,6 +465,9 @@ def calculate_task_stats(log_root: str) -> dict:
             "standard_success": 0,
             "standard_finished": 0,
             "standard_success_rate": 0.0,
+            "standard_total": 0,
+            "mcp_total": 0,
+            "user_interaction_total": 0,
             "uiq": 0.0,
             "avg_queries": 0.0,
             "avg_mcp_calls": 0.0,
@@ -464,21 +501,26 @@ def calculate_task_stats(log_root: str) -> dict:
     # Ave. MCP Calls: sum of MCP calls for MCP tasks
     total_mcp_calls = 0
 
+    # Suite groups the run has at least one task folder in (denominators use assigned tasks)
+    seen_groups: set[str] = set()
+    seen_counts = {"standard": 0, "mcp": 0, "user_interaction": 0}
+
     for task_name in task_folders:
         task_folder = os.path.join(log_root, task_name)
         status, score, _ = get_task_status(task_folder)
         trajectory_steps = get_all_trajectory_steps(task_folder)
         step_count = len(trajectory_steps)
 
+        # Get tags for this task
+        task_tags = get_task_tags(task_name)
+        is_standard, has_mcp, has_user_interaction = _category_flags(task_tags)
+        seen_groups.add(_task_group(task_tags))
+        for name, flag in zip(seen_counts, (is_standard, has_mcp, has_user_interaction)):
+            seen_counts[name] += flag
+
         # Skip tasks with empty steps for stats too
         if not trajectory_steps:
             continue
-
-        # Get tags for this task
-        task_tags = get_task_tags(task_name)
-        has_mcp = "agent-mcp" in task_tags
-        has_user_interaction = "agent-user-interaction" in task_tags
-        is_standard = not has_mcp and not has_user_interaction
 
         # Count actions
         c_i = count_ask_user_actions(trajectory_steps)
@@ -533,19 +575,24 @@ def calculate_task_stats(log_root: str) -> dict:
         total_steps += step_count
 
     total = finished_count + running_count + stale_count
-    total_task_no = 201
+    # Unfinished tasks count as failures in every rate: divide by the tasks assigned to the run
+    assigned = _assigned_task_counts(seen_groups)
+    if assigned is None:
+        assigned = {**seen_counts, "total": len(task_folders)}
+    standard_total = max(assigned["standard"], standard_finished)
+    mcp_total = max(assigned["mcp"], mcp_finished)
+    user_interaction_total = max(assigned["user_interaction"], user_interaction_finished)
+    total_task_no = max(assigned["total"], finished_count)
     success_rate = success_count / total_task_no * 100
     avg_steps = (total_steps / total) if total > 0 else 0.0
 
-    mcp_success_rate = (mcp_success / mcp_finished * 100) if mcp_finished > 0 else 0.0
+    mcp_success_rate = (mcp_success / mcp_total * 100) if mcp_total > 0 else 0.0
     user_interaction_success_rate = (
-        (user_interaction_success / user_interaction_finished * 100)
-        if user_interaction_finished > 0
+        (user_interaction_success / user_interaction_total * 100)
+        if user_interaction_total > 0
         else 0.0
     )
-    standard_success_rate = (
-        (standard_success / standard_finished * 100) if standard_finished > 0 else 0.0
-    )
+    standard_success_rate = (standard_success / standard_total * 100) if standard_total > 0 else 0.0
 
     # UIQ = sum(q_i for i in I_interact) / (|I_interact| + |I_triggered|)
     uiq_denominator = interaction_task_count + triggered_task_count
@@ -578,7 +625,10 @@ def calculate_task_stats(log_root: str) -> dict:
         "user_interaction_success_rate": user_interaction_success_rate,
         "standard_success": standard_success,
         "standard_finished": standard_finished,
+        "standard_total": standard_total,
         "standard_success_rate": standard_success_rate,
+        "mcp_total": mcp_total,
+        "user_interaction_total": user_interaction_total,
         "uiq": uiq,
         "avg_queries": avg_queries,
         "avg_mcp_calls": avg_mcp_calls,
