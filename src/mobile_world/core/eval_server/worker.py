@@ -177,9 +177,10 @@ def _parse_eval_results(log_dir: str) -> dict:
     # Try to compute breakdown scores using log_viewer utils
     try:
         from mobile_world.core.log_viewer.utils import calculate_task_stats
-        stats = calculate_task_stats(log_dir, suite_family="mobile_world")
+        stats = calculate_task_stats(log_dir)
         if stats.get("finished", 0) > 0:
-            results["total_tasks"] = stats["finished"]
+            # success_rate is success / total_task_no, so report that denominator with it
+            results["total_tasks"] = stats["total_task_no"]
             results["successful_tasks"] = stats["success"]
             results["success_rate"] = stats["success_rate"] / 100.0 if stats["success_rate"] else 0.0
             # Store detailed breakdown as JSON
