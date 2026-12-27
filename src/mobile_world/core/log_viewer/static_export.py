@@ -244,15 +244,15 @@ def _generate_index_page(
         </div>
         <div class="stat-card stat-card-wide">
             <div class="stat-value">{stats["standard_success_rate"]:.1f}%</div>
-            <div class="stat-label">Standard ({stats["standard_success"]}/{stats["standard_finished"]})</div>
+            <div class="stat-label">Standard ({stats["standard_success"]}/{stats["standard_total"]})</div>
         </div>
         <div class="stat-card stat-card-wide">
             <div class="stat-value">{stats["mcp_success_rate"]:.1f}%</div>
-            <div class="stat-label">MCP ({stats["mcp_success"]}/{stats["mcp_finished"]})</div>
+            <div class="stat-label">MCP ({stats["mcp_success"]}/{stats["mcp_total"]})</div>
         </div>
         <div class="stat-card stat-card-wide">
             <div class="stat-value">{stats["user_interaction_success_rate"]:.1f}%</div>
-            <div class="stat-label">User Interaction ({stats["user_interaction_success"]}/{stats["user_interaction_finished"]})</div>
+            <div class="stat-label">User Interaction ({stats["user_interaction_success"]}/{stats["user_interaction_total"]})</div>
         </div>
         <div class="stat-card stat-card-wide">
             <div class="stat-value">{stats["uiq"]:.3f}</div>
