@@ -98,3 +98,4 @@ async def execute(args: argparse.Namespace) -> None:
             padding=(1, 2),
         )
         console.print(panel)
+        raise SystemExit(1)
