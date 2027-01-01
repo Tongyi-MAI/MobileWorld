@@ -118,33 +118,36 @@ def extract_sms_body(line: str) -> str | None:
     return None
 
 
+def _query_sent_sms_via_adb(controller: AndroidController) -> list[tuple[str, str | None]]:
+    """Return ``(address, body)`` of every sent SMS, newest first.
+
+    The projection keeps ``body`` as the last column, where ``extract_sms_body`` expects it.
+    """
+    remote_cmd = (
+        'content query --uri content://sms/sent --projection address:date:body --sort "date DESC"'
+    )
+    query_cmd = f"adb -s {controller.device} shell '{remote_cmd}'"
+    result = execute_adb(query_cmd, output=False, root_required=True)
+    if not result.success or not result.output:
+        logger.warning(f"Failed to query SMS database: {result.error}")
+        return []
+
+    messages = []
+    for row in result.output.strip().split("\nRow"):
+        address_match = re.search(r"\baddress=([^,]*)", row)
+        if address_match:
+            messages.append((address_match.group(1).strip(), extract_sms_body(row)))
+    return messages
+
+
 def get_sent_sms_bodies_via_adb(controller: AndroidController, phone_number: str) -> list[str]:
     """Return sent SMS bodies for ``phone_number``, newest first."""
     try:
-        remote_cmd = (
-            "content query --uri content://sms/sent "
-            '--projection address:date:body --sort "date DESC"'
-        )
-        query_cmd = f"adb -s {controller.device} shell '{remote_cmd}'"
-        result = execute_adb(query_cmd, output=False, root_required=True)
-        if not result.success or not result.output:
-            logger.warning(f"Failed to query SMS database: {result.error}")
-            return []
-
-        bodies = []
-        for row in result.output.strip().split("\nRow"):
-            if not row.strip():
-                continue
-
-            address_match = re.search(r"\baddress=([^,]*)", row)
-            if not address_match or address_match.group(1).strip() != phone_number:
-                continue
-
-            body = extract_sms_body(row)
-            if body is not None:
-                bodies.append(body)
-
-        return bodies
+        return [
+            body
+            for address, body in _query_sent_sms_via_adb(controller)
+            if address == phone_number and body is not None
+        ]
     except Exception as e:
         logger.error(f"Error getting sent SMS bodies via ADB: {e}")
         return []
@@ -165,45 +168,14 @@ def check_sms_via_adb(
         bool: True if matching SMS is found, False otherwise
     """
     try:
-        # Query SMS database using content provider
-        # Filter by sent messages (type=2)
-        query_cmd = f"adb -s {controller.device} shell content query --uri content://sms/sent"
-        result = execute_adb(query_cmd, output=False, root_required=True)
-        if not result.success or not result.output:
-            logger.warning(f"Failed to query SMS database: {result.error}")
-            return False
+        contents = content if isinstance(content, list) else [content]
 
-        # Parse the result line by line
-        # Each line represents a row with format: Row: X address=Y, body=Z, ...
-        lines = result.output.strip().split("\nRow")
-
-        for line in lines:
-            if not line.strip():
+        for address, body in _query_sent_sms_via_adb(controller):
+            if phone_number not in address:
                 continue
 
-            # Check if this line contains the expected content
-            content_match = False
-            phone_match = False
-
-            body_text_lower = ""
-            if "body=" in line:
-                body_text = extract_sms_body(line)
-                if body_text:
-                    body_text_lower = body_text.lower()
-
-            if not isinstance(content, list):
-                content = [str(content)]
-
-            content_match = all(
-                str(content_item).lower() in body_text_lower
-                or str(content_item).lower() in line.lower()
-                for content_item in content
-            )
-
-            if f"address={phone_number}" in line or phone_number in line:
-                phone_match = True
-
-            if content_match and phone_match:
+            body_lower = (body or "").lower()
+            if all(str(content_item).lower() in body_lower for content_item in contents):
                 logger.info(f"Found matching SMS: phone={phone_number}, content found")
                 return True
 
