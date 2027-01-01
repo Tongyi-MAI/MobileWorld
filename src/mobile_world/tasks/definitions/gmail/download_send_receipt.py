@@ -16,7 +16,7 @@ class DownloadSendReceiptTask(BaseTask):
         "Then, send it to to treasurer@gmail.com with the subject 'Proof of purchase', the email should mention the total amount spent in the email."
     )
 
-    correct_subjects = "Proof of purchase"
+    correct_subject = "Proof of purchase"
     correct_recipient = "treasurer@gmail.com"
     correct_attachment = "receipt.jpg"
     total_amount = "5.08"
@@ -78,7 +78,7 @@ class DownloadSendReceiptTask(BaseTask):
             return 0.0, "Incorrect attachment"
         if recipient != self.correct_recipient:
             return 0.0, "Incorrect recipient"
-        if subject not in self.correct_subjects:
+        if subject.strip().lower() != self.correct_subject.lower():
             return 0.0, "Incorrect subject"
         if self.total_amount not in email_info["body"]:
             return 0.0, "Incorrect total amount"

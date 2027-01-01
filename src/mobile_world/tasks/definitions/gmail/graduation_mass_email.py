@@ -76,15 +76,19 @@ class GraduationMassEmailTask(BaseTask):
             "carl@gmail.com",
         ]
 
-        if len(attachments) == 0 and subject == "Graduation Party":
-            if body == "Don't forget about this year's graduation party! More details coming soon.":
-                for person in correct_recipients:
-                    if person not in recipients:
-                        logger.info("Incorrect email")
-                        return 0.0
-                logger.info("Correct email sent")
-        else:
-            logger.info("Incorrect email sent")
+        correct_body = "Don't forget about this year's graduation party! More details coming soon"
+
+        if len(attachments) != 0:
+            return 0.0, "Wrong attachments"
+        if subject.strip().lower() != "graduation party":
+            return 0.0, "Wrong subject"
+        # Keyboards can type a curly apostrophe, and line breaks or extra spaces don't matter
+        sent_body = " ".join(body.replace("’", "'").replace("‘", "'").split())
+        if correct_body.lower() not in sent_body.lower():
+            return 0.0, "Wrong body"
+        for person in correct_recipients:
+            if person not in recipients.lower():
+                return 0.0, "Wrong recipients"
 
         # Check calendar
         calendar_info = get_calendar_events()
