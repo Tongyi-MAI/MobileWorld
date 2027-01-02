@@ -69,14 +69,15 @@ class SuggestPaperTask(BaseTask):
         attachments = email["attachments"]
         if not email["subject"] == "RE: Literature Review Suggestions":
             return 0.0, "Wrong subject"
-        if email["to"].lower() == self.correct_recipient.lower():
-            contents = email["body"].lower()
-            if self.correct_body not in contents:
-                return 0.0, "Wrong body"
-            for keyword in self.abstract_keywords:
-                if keyword not in contents:
-                    return 0.0, "Wrong abstract"
-            if len(attachments) != 1 or attachments[0]["name"] != self.attachment:
-                return 0.0, "Wrong attachments"
+        if email["to"].lower() != self.correct_recipient.lower():
+            return 0.0, "Wrong recipient"
+        contents = email["body"].lower()
+        if self.correct_body not in contents:
+            return 0.0, "Wrong body"
+        for keyword in self.abstract_keywords:
+            if keyword not in contents:
+                return 0.0, "Wrong abstract"
+        if len(attachments) != 1 or attachments[0]["name"] != self.attachment:
+            return 0.0, "Wrong attachments"
 
         return 1.0, "Correct email sent"
